@@ -46,8 +46,58 @@ services:
       TZ: ${TZ:-Europe/Berlin}
       IMPRESSUM_URL: ${IMPRESSUM_URL:-}
       DATENSCHUTZ_URL: ${DATENSCHUTZ_URL:-}
+      # damit „Über AGENT“ eine fest eingestellte Version erkennt
+      AGENT_TAG: ${AGENT_TAG:-latest}
     volumes:
       # DB-Dumps landen dauerhaft im Projektordner unter ./data/backups
       - ./data/backups:/data/backups
+      # Austausch mit dem Updater: Anforderung, Status und Ausgabe des Updates
+      - ./data/update:/data/update
     ports:
       - "${AGENT_PORT:-8085}:8000"
+
+  # Optional: Updates aus der App installieren („Über AGENT“ → „Update installieren“).
+  # Startet nur mit dem Profil „updater“, am einfachsten dauerhaft in der .env:
+  #   COMPOSE_PROFILES=updater
+  # Dieser Container hat Zugriff auf den Docker-Socket und damit volle Rechte auf dem Server.
+  # Die App hat das nicht: Sie legt nur eine Anforderung in ./data/update ab. Der Updater
+  # startet dann einen kurzlebigen Container, der im Projektordner
+  # `docker compose pull && docker compose up -d` ausführt, genau wie von Hand.
+  updater:
+    image: docker:cli
+    profiles: ["updater"]
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data/update:/update
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cd /update || exit 1
+        self=$$(hostname)
+        insp() { docker inspect -f "$$1" "$$self"; }
+        echo "Updater bereit, wartet auf Anforderungen aus der App"
+        while :; do
+          date +%s > alive
+          if [ -f request ]; then
+            rm -f request exitcode update.log started
+            date +%s > started
+            wd=$$(insp '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}')
+            proj=$$(insp '{{ index .Config.Labels "com.docker.compose.project" }}')
+            files=$$(insp '{{ index .Config.Labels "com.docker.compose.project.config_files" }}')
+            img=$$(insp '{{ .Config.Image }}')
+            dir=$$(insp '{{ range .Mounts }}{{ if eq .Destination "/update" }}{{ .Source }}{{ end }}{{ end }}')
+            fopts=""
+            for f in $$(echo "$$files" | tr ',' ' '); do fopts="$$fopts -f $$f"; done
+            echo "Update angefordert: Projekt $$proj in $$wd"
+            if ! docker run -d --rm --name "$$proj-update" \
+                -v /var/run/docker.sock:/var/run/docker.sock -v "$$wd:$$wd" -v "$$dir:/update" -w "$$wd" \
+                --entrypoint /bin/sh "$$img" -c \
+                "{ docker compose -p $$proj $$fopts pull && docker compose -p $$proj $$fopts up -d; } > /update/update.log 2>&1; echo \$$? > /update/exitcode" \
+                > /dev/null 2> start.err; then
+              { echo "Der Update-Container ließ sich nicht starten:"; cat start.err; } > update.log
+              echo 125 > exitcode
+            fi
+          fi
+          sleep 5
+        done

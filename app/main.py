@@ -1,12 +1,13 @@
 import io
 import os
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pyotp
 import qrcode
 import qrcode.image.svg
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import inspect, text
@@ -20,6 +21,7 @@ import emailer
 import exports
 import mailimport
 import models
+import updates
 from database import Base, engine, get_db
 from scheduler import (
     TZ,
@@ -88,6 +90,12 @@ MESSAGES = {
     "totp_disabled": "Zwei-Faktor-Authentifizierung wurde deaktiviert.",
     "totp_invalid": "Code ungültig, bitte erneut versuchen.",
     "totp_disable_wrong_password": "Passwort falsch, 2FA wurde nicht deaktiviert.",
+    "update_found": "Es gibt eine neue Version.",
+    "update_none": "AGENT ist auf dem neuesten Stand.",
+    "update_check_error": "GitHub ist gerade nicht erreichbar, bitte später erneut prüfen.",
+    "update_requested": "Update angefordert. AGENT startet gleich neu, die Seite lädt dann von selbst.",
+    "update_running": "Es läuft schon ein Update.",
+    "update_no_updater": "Der Updater-Container läuft nicht, das Update bitte auf dem Server starten.",
 }
 templates.env.globals["MESSAGES"] = MESSAGES
 
@@ -125,6 +133,15 @@ templates.env.globals["laeuft_jahresende_ab"] = crud.expires_end_of_year
 templates.env.globals["IMPRESSUM_URL"] = os.environ.get("IMPRESSUM_URL", "").strip()
 templates.env.globals["DATENSCHUTZ_URL"] = os.environ.get("DATENSCHUTZ_URL", "").strip()
 templates.env.globals["TIMEZONE"] = TZ
+TZINFO = ZoneInfo(TZ)
+
+
+def _update_status():
+    """Für den Hinweis „Update verfügbar“ oben auf jeder Seite (nur Admins)."""
+    return updates.status(APP_VERSION)
+
+
+templates.env.globals["update_status"] = _update_status
 
 
 def parse_date(value):
@@ -288,7 +305,72 @@ def logout(request: Request):
 def about_page(request: Request, db: Session = Depends(get_db)):
     # bewusst ohne Login-Zwang, erreichbar auch aus dem Footer der Login-Seite
     user = current_user(request, db)
-    return templates.TemplateResponse("about.html", {"request": request, "user": user})
+    st = updates.status(APP_VERSION)
+    installed = updates.version_tuple(APP_VERSION)
+    # eingebauter Changelog (auch offline da), ergänzt um neuere Versionen von GitHub
+    versions = [dict(e, url=None) for e in CHANGELOG]
+    known = {e["version"] for e in CHANGELOG}
+    if st["data"]:
+        urls = {v["version"]: v["url"] for v in st["data"]["versions"]}
+        for v in versions:
+            v["url"] = urls.get(v["version"])
+        versions += [dict(v) for v in st["data"]["versions"] if v["version"] not in known]
+    versions.sort(key=lambda v: updates.version_tuple(v["version"]), reverse=True)
+    for v in versions:
+        vt = updates.version_tuple(v["version"])
+        v["installed"] = vt == installed
+        v["newer"] = vt > installed
+    inst = None
+    if user and user.role == models.Role.admin:
+        inst = updates.install_status(APP_VERSION)
+        if inst["since"]:
+            inst["since_text"] = datetime.fromtimestamp(inst["since"], TZINFO).strftime("%d.%m.%Y %H:%M")
+    return templates.TemplateResponse(
+        "about.html",
+        {"request": request, "user": user, "versions": versions, "status": st, "inst": inst},
+    )
+
+
+# ----------------------------------------------- Update aus der App ----
+
+@app.post("/update/check")
+def update_check(request: Request, db: Session = Depends(get_db)):
+    """„Auf Updates prüfen“ auf der Seite „Über AGENT“."""
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    require_admin(user)
+    updates.check_now(APP_VERSION)
+    st = updates.status(APP_VERSION)
+    if st["error"] and not st["latest"]:
+        msg = "update_check_error"
+    elif st["update_available"]:
+        msg = "update_found"
+    else:
+        msg = "update_none"
+    return RedirectResponse(f"/about?msg={msg}#updates", status_code=303)
+
+
+@app.post("/update/install")
+def update_install(request: Request, db: Session = Depends(get_db)):
+    """„Update installieren“: Anforderung an den Updater-Container."""
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    require_admin(user)
+    st = updates.status(APP_VERSION)
+    if not st["update_available"]:
+        return RedirectResponse("/about?msg=update_none#updates", status_code=303)
+    msg = updates.request_install(APP_VERSION, st["latest"] or "")
+    return RedirectResponse(f"/about?msg={msg}#updates", status_code=303)
+
+
+@app.get("/update/status")
+def update_status(request: Request, db: Session = Depends(get_db)):
+    """Für die Seite „Über AGENT“, solange ein Update läuft."""
+    require_admin(current_user(request, db))
+    st = updates.install_status(APP_VERSION)
+    return JSONResponse({"state": st["state"], "version": APP_VERSION, "updater": st["updater"]})
 
 
 # -------------------------------------------------------------- Profil ----

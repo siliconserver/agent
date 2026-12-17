@@ -98,6 +98,32 @@ bleiben will, trägt sie in der `.env` bei `AGENT_TAG` ein (z. B. `AGENT_TAG=2.0
 Was sich in einer Version geändert hat, steht im [Changelog](CHANGELOG.md) und in
 der App unter „Über AGENT“.
 
+AGENT fragt höchstens alle 6 Stunden bei GitHub nach, ob es eine neue Version
+gibt. Admins sehen dann oben einen Hinweis und unter „Über AGENT“, was neu ist.
+
+### Update aus der App
+
+Mit dem optionalen Updater-Container installieren Admins ein Update unter
+**Über AGENT → Update installieren**, ohne sich auf dem Server anzumelden.
+Einmalig einrichten:
+
+1. In der `.env` die Zeile `COMPOSE_PROFILES=updater` eintragen.
+2. Einmal von Hand aktualisieren, damit die neue `docker-compose.yml` und der
+   Updater laufen:
+   ```bash
+   git pull   # oder die neue docker-compose.yml herunterladen
+   docker compose pull && docker compose up -d
+   ```
+
+Unter „Über AGENT“ steht danach statt der Anleitung der Knopf. Der Updater macht
+genau das, was du sonst von Hand tippst (`docker compose pull && docker compose up -d`),
+und AGENT ist dabei etwa eine halbe Minute nicht erreichbar.
+
+Zur Sicherheit: Die App selbst hat keinen Zugriff auf Docker, sie legt nur eine
+Anforderung im Ordner `data/update` ab. Der Updater-Container hat über den
+Docker-Socket volle Rechte auf dem Server. Wer das nicht möchte, lässt
+`COMPOSE_PROFILES` einfach weg und aktualisiert wie oben von Hand.
+
 ### Wo liegen meine Daten?
 
 Alles liegt im Ordner `data/` neben der `docker-compose.yml`:
@@ -106,6 +132,7 @@ Alles liegt im Ordner `data/` neben der `docker-compose.yml`:
 data/
   postgres/   # die Datenbank
   backups/    # tägliche und manuelle Backups (.sql.gz)
+  update/     # Austausch mit dem Updater-Container (nur Status, keine Daten)
 ```
 
 Für einen Umzug auf einen anderen Server kopierst du den ganzen Ordner

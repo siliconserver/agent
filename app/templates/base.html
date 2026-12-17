@@ -47,6 +47,12 @@
     <a href="/logout" class="logout">Logout</a>
   </div>
 </nav>
+{% if user.role.value == "admin" %}{% set upd = update_status() %}{% if upd.update_available %}
+<div class="update-bar">
+  Update verfügbar: Version {{ upd.latest }} (installiert {{ upd.installed }}).
+  <a href="/about#updates">Was ist neu und wie aktualisieren</a>
+</div>
+{% endif %}{% endif %}
 {% endif %}
 <main class="container">
 {% if request.query_params.get("msg") %}
@@ -91,5 +97,6 @@ document.addEventListener("click", function (e) {
   });
 });
 </script>
+{% block scripts %}{% endblock %}
 </body>
 </html>
