@@ -3,6 +3,12 @@
 Alle relevanten Änderungen an AGENT. Neueste Version oben.
 Diese Datei wird auch auf der Seite „Über AGENT“ angezeigt; die oberste Version ist die App-Version.
 
+## 2.4 (2026-12-17)
+- Neu: AGENT prüft höchstens alle 6 Stunden bei GitHub, ob es eine neue Version gibt. Admins sehen dann oben auf jeder Seite einen Hinweis, unter „Über AGENT“ stehen installierte und neueste Version und was sich geändert hat
+- „Über AGENT“ → „Auf Updates prüfen“ fragt sofort nach
+- Neu: Update aus der App. Mit dem optionalen Updater-Container (`COMPOSE_PROFILES=updater` in der `.env`) installieren Admins ein Update per Knopf, AGENT startet danach von selbst neu. Ohne Updater steht dort die Anleitung für den Server
+- Der Changelog unter „Über AGENT“ ist jetzt nach Versionen aufklappbar
+
 ## 2.3.1 (2026-11-28)
 - E-Mail-Abruf: Mails, die AGENT selbst verschickt (Wochenreport, Erinnerungen, BCC-Kopien), werden nicht mehr zu ToDos. Sie tragen dafür eine Kennung im Header und das Kennzeichen „[AGENT-Systemmail]“ unten im Text, sodass sie auch erkannt werden, wenn jemand sie an das Postfach weiterleitet
 - Antworten auf eine Erinnerung, an denen ein Nachweis hängt (z.B. die neue G26-Bescheinigung), werden trotz zitiertem Kennzeichen ausgewertet

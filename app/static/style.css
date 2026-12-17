@@ -376,3 +376,21 @@ h2:has(> .help), .stat-label { position: relative; }
 .todo-files { list-style: none; padding: 0; margin: 0.4rem 0 0; font-size: 0.85rem; }
 .todo-files li { margin: 0.15rem 0; word-break: break-all; }
 .text-bad { color: var(--bad); }
+
+/* Update-Prüfung und Update aus der App (Seite „Über AGENT“, 2.4) */
+.update-bar { background: var(--accent); color: #fff; text-align: center; padding: 0.45rem 1rem; font-size: 0.9rem; }
+.update-bar a { color: #fff; text-decoration: underline; margin-left: 0.4rem; }
+.badge-update { background: var(--accent); color: #fff; border-radius: 4px; padding: 0.1rem 0.45rem; font-size: 0.75rem; font-weight: 600; }
+.small { font-size: 0.82rem; }
+.version-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.6rem; margin-bottom: 1rem; }
+.version-status .label { display: block; margin-bottom: 0.15rem; }
+.update-actions { margin-left: auto; }
+.update-actions form { margin: 0; }
+.update-howto { border: 1px solid var(--accent); border-radius: var(--radius); padding: 0.8rem 1rem; margin-bottom: 1rem; }
+.update-howto p { margin: 0.3rem 0; }
+.update-howto pre { margin: 0.4rem 0; background: var(--bg); padding: 0.5rem 0.7rem; border-radius: 6px; overflow-x: auto; }
+.update-log { max-height: 18rem; overflow: auto; font-size: 0.8rem; white-space: pre-wrap; background: var(--bg); padding: 0.5rem; border-radius: 6px; }
+details.version { border-top: 1px solid var(--border); padding: 0.5rem 0; }
+details.version summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+details.version ul { margin: 0.5rem 0; }
+@media (max-width: 640px) { .update-actions { margin-left: 0; width: 100%; } }

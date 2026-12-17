@@ -19,16 +19,123 @@
   </ul>
 </section>
 
-<section class="panel full-panel">
+<section id="updates" class="panel full-panel">
   <h2>Version {{ APP_VERSION }}</h2>
+  <div class="version-status">
+    <div><span class="label">Installiert</span>{{ status.installed }}</div>
+    <div><span class="label">Aktuell laut GitHub</span>{{ status.latest or "unbekannt" }}</div>
+    <div>
+      {% if status.update_available %}
+      <span class="badge-update">Update verfügbar</span>
+      {% elif status.latest %}
+      <span class="ok">Auf dem neuesten Stand</span>
+      {% else %}
+      <span class="muted">GitHub gerade nicht erreichbar, unten steht der eingebaute Changelog.</span>
+      {% endif %}
+    </div>
+    {% if inst %}
+    {# Prüfen und Installieren nur für Admins (Issue #11) #}
+    <div class="update-actions">
+      {% if inst.state in ("requested", "running") %}
+      <button type="button" class="btn" disabled>Update läuft …</button>
+      {% elif status.update_available and inst.updater %}
+      <form method="post" action="/update/install"
+            onsubmit="return confirm('Version {{ status.latest }} jetzt installieren? AGENT ist dabei kurz nicht erreichbar. Ein Backup vorher schadet nicht.');">
+        <button type="submit" class="btn">Update installieren</button>
+      </form>
+      {% else %}
+      <form method="post" action="/update/check">
+        <button type="submit" class="btn-secondary">Auf Updates prüfen</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if inst %}
+  {% if inst.state in ("requested", "running") %}
+  <div class="alert alert-info" id="update-laeuft" data-version="{{ APP_VERSION }}">
+    {% if inst.state == "requested" and not inst.updater %}
+    Update angefordert, aber der Updater-Container antwortet nicht. Läuft er? (<code>docker compose ps</code>)
+    {% else %}
+    Update läuft{% if inst.since_text %} seit {{ inst.since_text }}{% endif %}: neues Image laden und AGENT neu starten.
+    Die Seite lädt von selbst neu, sobald AGENT wieder da ist.
+    {% endif %}
+  </div>
+  {% elif inst.state == "failed" %}
+  <div class="alert alert-error">
+    Das letzte Update{% if inst.since_text %} am {{ inst.since_text }}{% endif %} ist fehlgeschlagen.
+    {% if inst.log %}<details><summary>Ausgabe</summary><pre class="update-log">{{ inst.log }}</pre></details>
+    {% else %}Es kam kein Ergebnis zurück, Näheres zeigt <code>docker compose logs updater</code>.{% endif %}
+  </div>
+  {% elif inst.state == "stale" %}
+  <div class="alert alert-error">
+    Das Update{% if inst.since_text %} am {{ inst.since_text }}{% endif %} ist durchgelaufen, aber es läuft noch Version {{ APP_VERSION }} statt {{ inst.wanted }}.
+    {% if inst.pinned %}In der <code>.env</code> steht eine feste Version (<code>AGENT_TAG={{ inst.pinned }}</code>).
+    {% else %}Meist war das Image der neuen Version auf GitHub noch nicht fertig gebaut, das dauert nach einem Release ein paar Minuten. Bitte gleich noch einmal installieren.{% endif %}
+    {% if inst.log %}<details><summary>Ausgabe</summary><pre class="update-log">{{ inst.log }}</pre></details>{% endif %}
+  </div>
+  {% elif inst.state == "ok" and inst.since_text %}
+  <p class="muted small">Letztes Update aus der App: {{ inst.since_text }}, erfolgreich.
+    {% if inst.log %}<details><summary>Ausgabe</summary><pre class="update-log">{{ inst.log }}</pre></details>{% endif %}</p>
+  {% endif %}
+
+  {% if inst.pinned and status.update_available and inst.state != "stale" %}
+  <p class="muted small">In der <code>.env</code> steht eine feste Version (<code>AGENT_TAG={{ inst.pinned }}</code>).
+    Damit holt das Update nichts Neueres; dort erst auf {{ status.latest }} oder <code>latest</code> ändern.</p>
+  {% endif %}
+
+  {% if not inst.updater %}
+  <div class="update-howto">
+    {% if status.update_available %}
+    <p>So aktualisierst du den Server, im Ordner mit der <code>docker-compose.yml</code>:</p>
+    <pre><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
+    {% endif %}
+    <p class="muted small">Mit einem Klick aus der App geht es, wenn der Updater-Container läuft:
+      in der <code>.env</code> <code>COMPOSE_PROFILES=updater</code> eintragen und einmal
+      <code>docker compose up -d</code> ausführen.
+      <a href="https://github.com/siliconserver/agent#update-aus-der-app" target="_blank" rel="noopener">Anleitung</a></p>
+  </div>
+  {% endif %}
+  {% endif %}
+  <p class="muted small">Die Versionen werden höchstens alle 6 Stunden bei GitHub abgefragt.</p>
+
   <h3>Changelog</h3>
-  {% for entry in CHANGELOG %}
-  <h4>Version {{ entry.version }}{% if entry.date %} <small>({{ entry.date }})</small>{% endif %}</h4>
-  <ul>
-    {% for item in entry["items"] %}<li>{{ item }}</li>{% endfor %}
-  </ul>
+  {% for v in versions %}
+  <details class="version"{% if v.installed or v.newer or loop.first %} open{% endif %}>
+    <summary>
+      <strong>Version {{ v.version }}</strong>
+      {% if v.date %}<span class="muted small">({{ v.date }})</span>{% endif %}
+      {% if v.installed %}<span class="role-badge">installiert</span>{% endif %}
+      {% if v.newer %}<span class="badge-update">neu</span>{% endif %}
+    </summary>
+    <ul>
+      {% for item in v["items"] %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+    {% if v.url %}<p class="small"><a href="{{ v.url }}" target="_blank" rel="noopener">Release auf GitHub</a></p>{% endif %}
+  </details>
   {% else %}
   <p>Kein Changelog vorhanden.</p>
   {% endfor %}
 </section>
+{% endblock %}
+{% block scripts %}
+{% if inst and inst.state in ("requested", "running") %}
+<script>
+// Während des Updates ist AGENT kurz weg; sobald es wieder antwortet und
+// fertig ist (oder eine neue Version läuft), Seite neu laden.
+(function () {
+  var box = document.getElementById("update-laeuft");
+  var alt = box ? box.dataset.version : "";
+  setInterval(function () {
+    fetch("/update/status", {cache: "no-store", credentials: "same-origin"})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (j && (j.version !== alt || (j.state !== "requested" && j.state !== "running"))) location.reload();
+      })
+      .catch(function () {});
+  }, 3000);
+})();
+</script>
+{% endif %}
 {% endblock %}

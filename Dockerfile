@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ .
 COPY CHANGELOG.md .
 
-RUN mkdir -p /data/backups
+RUN mkdir -p /data/backups /data/update
 
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
