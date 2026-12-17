@@ -37,7 +37,27 @@ class User(Base):
     totp_secret = Column(String(32), nullable=True)
     totp_enabled = Column(Boolean, nullable=False, default=False)
 
+    # Profil (2.5, Issue #13), ebenfalls per _ensure_column nachgerüstet.
+    # Angezeigt wird oben rechts der Vorname, ohne Vorname der Benutzername.
+    vorname = Column(String(128), nullable=True)
+    nachname = Column(String(128), nullable=True)
+    # Profilbild, schon beim Hochladen auf 256×256 JPEG verkleinert. deferred,
+    # damit die Bytes nicht bei jedem Seitenaufruf mitgeladen werden.
+    avatar = deferred(Column(LargeBinary, nullable=True))
+    # Zeitstempel des Bilds (Unix-Sekunden), steht in der Bild-URL, damit der
+    # Browser ein neues Bild sofort lädt; None = kein Bild
+    avatar_version = Column(Integer, nullable=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+def user_display_name(user) -> str:
+    """Name oben rechts: Vorname, sonst Benutzername."""
+    return (user.vorname or "").strip() or user.username
+
+
+def user_full_name(user) -> str:
+    return " ".join(x for x in ((user.vorname or "").strip(), (user.nachname or "").strip()) if x)
 
 
 class Member(Base):

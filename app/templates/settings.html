@@ -1,16 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Einstellungen{% endblock %}
+{% block title %}{{ page_title }} · Einstellungen{% endblock %}
 {% block content %}
 <h1>Einstellungen</h1>
 
-<div class="settings-nav">
-  <a href="#zeitplan">Zeitplan</a>
-  <a href="#email">E-Mail-Texte</a>
-  <a href="#mailabruf">E-Mail-Abruf</a>
-  <a href="#benutzer">Benutzerverwaltung</a>
-  <a href="#backups">Backups</a>
-</div>
+{# Jede Einstellung hat eine eigene Seite (Issue #12) #}
+<nav class="settings-nav">
+  {% for key, label in settings_pages %}
+  <a href="/settings/{{ key }}"{% if key == page %} class="active" aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+  <a href="/about#updates">Updates</a>
+</nav>
 
+{% if page == "zeitplan" %}
 <!-- ============ ZEITPLAN ============ -->
 <section id="zeitplan" class="panel full-panel">
   <h2>Zeitplan</h2>
@@ -43,7 +44,9 @@
     </div>
   </form>
 </section>
+{% endif %}
 
+{% if page == "email" %}
 <!-- ============ E-MAIL ============ -->
 <section id="email" class="panel full-panel">
   <h2>E-Mail-Texte &amp; Empfänger</h2>
@@ -96,7 +99,9 @@
     <button type="submit" class="btn-secondary">Wochenreport jetzt zum Testen versenden</button>
   </form>
 </section>
+{% endif %}
 
+{% if page == "mailabruf" %}
 <!-- ============ E-MAIL-ABRUF ============ -->
 <section id="mailabruf" class="panel full-panel">
   <h2>E-Mail-Abruf (ToDos aus Mails)</h2>
@@ -155,18 +160,21 @@
   </table>
   </div>
 </section>
+{% endif %}
 
+{% if page == "benutzer" %}
 <!-- ============ BENUTZER ============ -->
 <section id="benutzer" class="panel full-panel">
   <h2>Benutzerverwaltung</h2>
   <div class="table-wrap">
   <table class="data-table" style="margin-bottom:1.2rem;">
-    <thead><tr><th>Benutzername</th><th>Rolle</th><th>2FA</th><th></th></tr></thead>
+    <thead><tr><th>Benutzername</th><th>Name</th><th>Rolle</th><th>2FA</th><th></th></tr></thead>
     <tbody>
     {% for u in users %}
       <tr>
-        <td>{{ u.username }}{% if u.id == user.id %} <span class="muted">(du)</span>{% endif %}</td>
-        <td><span class="role-badge">{{ u.role.value }}</span></td>
+        <td><span class="user-cell">{% if u.avatar_version %}<img class="nav-avatar" src="/avatar/{{ u.id }}?v={{ u.avatar_version }}" alt="" width="28" height="28">{% else %}<span class="nav-avatar nav-avatar-initial" aria-hidden="true">{{ display_name(u)[:1] | upper }}</span>{% endif %}{{ u.username }}{% if u.id == user.id %} <span class="muted">(du)</span>{% endif %}</span></td>
+        <td>{{ full_name(u) or "—" }}</td>
+        <td><span class="role-badge">{{ ROLE_LABELS.get(u.role.value, u.role.value) }}</span></td>
         <td>
           {% if u.totp_enabled %}
           <form method="post" action="/settings/users/{{ u.id }}/2fa/disable" style="display:inline;" onsubmit="return confirm('2FA für {{ u.username }} wirklich deaktivieren?');">
@@ -211,12 +219,14 @@
     </div>
   </form>
 </section>
+{% endif %}
 
+{% if page == "backups" %}
 <!-- ============ BACKUPS ============ -->
 <section id="backups" class="panel full-panel">
   <h2>Backups</h2>
   <p class="muted">
-    Automatisches Backup läuft täglich zur oben eingestellten Uhrzeit, es werden die letzten
+    Automatisches Backup läuft täglich um {{ settings.backup_time }} Uhr (einstellbar unter <a href="/settings/zeitplan">Zeitplan</a>), es werden die letzten
     {{ settings.backup_retention }} Backups aufbewahrt. Die Dateien liegen dauerhaft im
     Projektordner unter <code>./data/backups</code>.
   </p>
@@ -254,4 +264,5 @@
   </table>
   </div>
 </section>
+{% endif %}
 {% endblock %}
