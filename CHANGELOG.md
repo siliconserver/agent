@@ -3,6 +3,13 @@
 Alle relevanten Änderungen an AGENT. Neueste Version oben.
 Diese Datei wird auch auf der Seite „Über AGENT“ angezeigt; die oberste Version ist die App-Version.
 
+## 2.5 (2026-12-17)
+- Einstellungen: Zeitplan, E-Mail-Texte, E-Mail-Abruf, Benutzerverwaltung und Backups haben jetzt je eine eigene Seite statt einer langen Liste. Oben wechselt man per Reiter, am Handy als wischbare Leiste
+- Navigation: Ein Klick auf den eigenen Namen öffnet direkt das Profil, das Untermenü „Profil“ entfällt. Die Rolle (Admin/Viewer) steht nur noch im Tooltip beim Drüberfahren, Abmelden ist ein Symbol
+- Profil: eigenes Profilbild hochladen, es erscheint oben neben dem Namen und in der Benutzerverwaltung. Das Bild wird quadratisch auf 256 Pixel verkleinert und liegt in der Datenbank, also auch in jedem Backup
+- Profil: Vor- und Nachname eintragen, oben steht dann der Vorname. Den eigenen Benutzernamen kann jeder selbst ändern
+- Benutzerverwaltung zeigt Profilbild und Namen
+
 ## 2.4 (2026-12-17)
 - Neu: AGENT prüft höchstens alle 6 Stunden bei GitHub, ob es eine neue Version gibt. Admins sehen dann oben auf jeder Seite einen Hinweis, unter „Über AGENT“ stehen installierte und neueste Version und was sich geändert hat
 - „Über AGENT“ → „Auf Updates prüfen“ fragt sofort nach

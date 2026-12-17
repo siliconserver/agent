@@ -1,20 +1,23 @@
 import io
 import os
+import re
+import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pyotp
 import qrcode
 import qrcode.image.svg
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import inspect, text
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 import auth
+import avatar
 import backup
 import crud
 import emailer
@@ -90,6 +93,14 @@ MESSAGES = {
     "totp_disabled": "Zwei-Faktor-Authentifizierung wurde deaktiviert.",
     "totp_invalid": "Code ungültig, bitte erneut versuchen.",
     "totp_disable_wrong_password": "Passwort falsch, 2FA wurde nicht deaktiviert.",
+    "profile_saved": "Profil wurde gespeichert.",
+    "username_exists": "Dieser Benutzername ist schon vergeben.",
+    "username_invalid": "Der Benutzername muss 3 bis 64 Zeichen lang sein und darf keine Leerzeichen enthalten.",
+    "avatar_saved": "Profilbild wurde gespeichert.",
+    "avatar_deleted": "Profilbild wurde entfernt.",
+    "avatar_missing": "Bitte ein Bild auswählen.",
+    "avatar_too_big": "Das Bild ist zu groß (höchstens 10 MB).",
+    "avatar_type": "Profilbild nicht gespeichert: erlaubt sind JPG, PNG, GIF und WebP.",
     "update_found": "Es gibt eine neue Version.",
     "update_none": "AGENT ist auf dem neuesten Stand.",
     "update_check_error": "GitHub ist gerade nicht erreichbar, bitte später erneut prüfen.",
@@ -142,6 +153,10 @@ def _update_status():
 
 
 templates.env.globals["update_status"] = _update_status
+templates.env.globals["display_name"] = models.user_display_name
+templates.env.globals["full_name"] = models.user_full_name
+ROLE_LABELS = {"admin": "Admin", "viewer": "Viewer"}
+templates.env.globals["ROLE_LABELS"] = ROLE_LABELS
 
 
 def parse_date(value):
@@ -186,6 +201,10 @@ def on_startup():
     _ensure_column("belastung_teilnahmen", "reminder_sent", "BOOLEAN NOT NULL DEFAULT FALSE")
     _ensure_column("users", "totp_secret", "VARCHAR(32)")
     _ensure_column("users", "totp_enabled", "BOOLEAN NOT NULL DEFAULT FALSE")
+    _ensure_column("users", "vorname", "VARCHAR(128)")
+    _ensure_column("users", "nachname", "VARCHAR(128)")
+    _ensure_column("users", "avatar", "BYTEA")
+    _ensure_column("users", "avatar_version", "INTEGER")
     _ensure_column("members", "uvv_unterweisung", "DATE")
     _ensure_column("settings", "mail_import_interval", "INTEGER")
     _ensure_column("settings", "mail_import_allowed_senders", "TEXT")
@@ -388,6 +407,77 @@ def profile_page(request: Request, db: Session = Depends(get_db)):
     if not user:
         return RedirectResponse("/login", status_code=303)
     return templates.TemplateResponse("profile.html", {"request": request, "user": user})
+
+
+USERNAME_RE = re.compile(r"^\S{3,64}$")
+
+
+@app.post("/profile/details")
+def profile_details(
+    request: Request,
+    vorname: str = Form(""),
+    nachname: str = Form(""),
+    username: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    """Vor-/Nachname und Benutzername selbst ändern (Issue #13)."""
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    username = username.strip()
+    if not USERNAME_RE.match(username):
+        return RedirectResponse("/profile?msg=username_invalid", status_code=303)
+    if username != user.username:
+        taken = (
+            db.query(models.User)
+            .filter(func.lower(models.User.username) == username.lower(), models.User.id != user.id)
+            .first()
+        )
+        if taken:
+            return RedirectResponse("/profile?msg=username_exists", status_code=303)
+        user.username = username
+    user.vorname = vorname.strip()[:128] or None
+    user.nachname = nachname.strip()[:128] or None
+    db.commit()
+    return RedirectResponse("/profile?msg=profile_saved", status_code=303)
+
+
+@app.post("/profile/avatar")
+async def profile_avatar_upload(request: Request, bild: UploadFile = File(None), db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    data = await bild.read(avatar.MAX_UPLOAD_BYTES + 1) if bild else b""
+    try:
+        user.avatar = avatar.process(data)
+    except avatar.AvatarError as exc:
+        return RedirectResponse(f"/profile?msg={exc}", status_code=303)
+    user.avatar_version = int(time.time())
+    db.commit()
+    return RedirectResponse("/profile?msg=avatar_saved", status_code=303)
+
+
+@app.post("/profile/avatar/delete")
+def profile_avatar_delete(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    user.avatar = None
+    user.avatar_version = None
+    db.commit()
+    return RedirectResponse("/profile?msg=avatar_deleted", status_code=303)
+
+
+@app.get("/avatar/{user_id}")
+def avatar_image(user_id: int, request: Request, db: Session = Depends(get_db)):
+    """Profilbild, nur für angemeldete Benutzer. Die URL enthält ?v=<Version>,
+    deshalb darf der Browser das Bild lange cachen."""
+    if not current_user(request, db):
+        raise HTTPException(401)
+    data = db.query(models.User.avatar).filter(models.User.id == user_id).scalar()
+    if not data:
+        raise HTTPException(404)
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000"})
 
 
 @app.post("/profile/password")
@@ -1249,12 +1339,34 @@ def todo_anhang(todo_id: int, anhang_id: int, request: Request, db: Session = De
 
 # ----------------------------------------------------------- Settings ----
 
-@app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, db: Session = Depends(get_db)):
+# Einstellungen: jede hat eine eigene Seite (Issue #12)
+SETTINGS_PAGES = [
+    ("zeitplan", "Zeitplan"),
+    ("email", "E-Mail-Texte"),
+    ("mailabruf", "E-Mail-Abruf"),
+    ("benutzer", "Benutzerverwaltung"),
+    ("backups", "Backups"),
+]
+
+
+@app.get("/settings")
+def settings_start(request: Request, db: Session = Depends(get_db)):
     user = current_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=303)
     require_admin(user)
+    return RedirectResponse(f"/settings/{SETTINGS_PAGES[0][0]}", status_code=303)
+
+
+@app.get("/settings/{page}", response_class=HTMLResponse)
+def settings_page(page: str, request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    require_admin(user)
+    titles = dict(SETTINGS_PAGES)
+    if page not in titles:
+        raise HTTPException(404, "Diese Einstellungsseite gibt es nicht")
 
     settings = crud.get_settings(db)
     users = db.query(models.User).order_by(models.User.username).all()
@@ -1265,6 +1377,9 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
         {
             "request": request,
             "user": user,
+            "page": page,
+            "page_title": titles[page],
+            "settings_pages": SETTINGS_PAGES,
             "settings": settings,
             "users": users,
             "backups": backups,
@@ -1303,7 +1418,7 @@ def settings_schedule(
     db.commit()
 
     reschedule(app.state.scheduler)
-    return RedirectResponse("/settings?msg=schedule_ok#zeitplan", status_code=303)
+    return RedirectResponse("/settings/zeitplan?msg=schedule_ok", status_code=303)
 
 
 @app.post("/settings/email-texts")
@@ -1339,7 +1454,7 @@ def settings_email_texts(
     settings.weekly_report_intro = weekly_report_intro
     db.commit()
 
-    return RedirectResponse("/settings?msg=email_ok#email", status_code=303)
+    return RedirectResponse("/settings/email?msg=email_ok", status_code=303)
 
 
 @app.post("/settings/mail-import")
@@ -1364,7 +1479,7 @@ def settings_mail_import(
     db.commit()
 
     reschedule(app.state.scheduler)
-    return RedirectResponse("/settings?msg=mail_import_ok#mailabruf", status_code=303)
+    return RedirectResponse("/settings/mailabruf?msg=mail_import_ok", status_code=303)
 
 
 @app.post("/settings/mail-import/run")
@@ -1375,7 +1490,7 @@ def settings_mail_import_run(request: Request, db: Session = Depends(get_db)):
     require_admin(user)
     abruf = run_mail_import()
     msg = "mail_import_run" if abruf else "mail_import_busy"
-    return RedirectResponse(f"/settings?msg={msg}#mailabruf", status_code=303)
+    return RedirectResponse(f"/settings/mailabruf?msg={msg}", status_code=303)
 
 
 @app.post("/settings/send-weekly-report-now")
@@ -1385,7 +1500,7 @@ def settings_send_weekly_report_now(request: Request, db: Session = Depends(get_
         return RedirectResponse("/login", status_code=303)
     require_admin(user)
     run_weekly_report()
-    return RedirectResponse("/settings?msg=weekly_ok#email", status_code=303)
+    return RedirectResponse("/settings/email?msg=weekly_ok", status_code=303)
 
 
 # ------------------------------------------------------ Benutzerverwaltung
@@ -1404,7 +1519,7 @@ def settings_user_new(
     require_admin(user)
 
     if db.query(models.User).filter(models.User.username == username).first():
-        return RedirectResponse("/settings?msg=user_exists#benutzer", status_code=303)
+        return RedirectResponse("/settings/benutzer?msg=user_exists", status_code=303)
 
     role_enum = models.Role.admin if role == "admin" else models.Role.viewer
     new_user = models.User(
@@ -1414,7 +1529,7 @@ def settings_user_new(
     )
     db.add(new_user)
     db.commit()
-    return RedirectResponse("/settings?msg=user_created#benutzer", status_code=303)
+    return RedirectResponse("/settings/benutzer?msg=user_created", status_code=303)
 
 
 @app.post("/settings/users/{user_id}/role")
@@ -1433,7 +1548,7 @@ def settings_user_role(
     if not target:
         raise HTTPException(404, "Nicht gefunden")
     if target.id == user.id:
-        return RedirectResponse("/settings?msg=user_role_self#benutzer", status_code=303)
+        return RedirectResponse("/settings/benutzer?msg=user_role_self", status_code=303)
 
     role_enum = models.Role.admin if role == "admin" else models.Role.viewer
     if target.role == models.Role.admin and role_enum == models.Role.viewer:
@@ -1443,11 +1558,11 @@ def settings_user_role(
             .count()
         )
         if remaining_admins == 0:
-            return RedirectResponse("/settings?msg=user_last_admin#benutzer", status_code=303)
+            return RedirectResponse("/settings/benutzer?msg=user_last_admin", status_code=303)
 
     target.role = role_enum
     db.commit()
-    return RedirectResponse("/settings?msg=user_role_updated#benutzer", status_code=303)
+    return RedirectResponse("/settings/benutzer?msg=user_role_updated", status_code=303)
 
 
 @app.post("/settings/users/{user_id}/delete")
@@ -1461,7 +1576,7 @@ def settings_user_delete(user_id: int, request: Request, db: Session = Depends(g
     if not target:
         raise HTTPException(404, "Nicht gefunden")
     if target.id == user.id:
-        return RedirectResponse("/settings?msg=user_self#benutzer", status_code=303)
+        return RedirectResponse("/settings/benutzer?msg=user_self", status_code=303)
 
     remaining_admins = (
         db.query(models.User)
@@ -1469,11 +1584,11 @@ def settings_user_delete(user_id: int, request: Request, db: Session = Depends(g
         .count()
     )
     if target.role == models.Role.admin and remaining_admins == 0:
-        return RedirectResponse("/settings?msg=user_last_admin#benutzer", status_code=303)
+        return RedirectResponse("/settings/benutzer?msg=user_last_admin", status_code=303)
 
     db.delete(target)
     db.commit()
-    return RedirectResponse("/settings?msg=user_deleted#benutzer", status_code=303)
+    return RedirectResponse("/settings/benutzer?msg=user_deleted", status_code=303)
 
 
 @app.post("/settings/users/{user_id}/2fa/disable")
@@ -1490,7 +1605,7 @@ def settings_user_2fa_disable(user_id: int, request: Request, db: Session = Depe
     target.totp_secret = None
     target.totp_enabled = False
     db.commit()
-    return RedirectResponse("/settings?msg=totp_disabled#benutzer", status_code=303)
+    return RedirectResponse("/settings/benutzer?msg=totp_disabled", status_code=303)
 
 
 # ------------------------------------------------------------- Backups ----
@@ -1505,9 +1620,9 @@ def settings_backup_run(request: Request, db: Session = Depends(get_db)):
     settings = crud.get_settings(db)
     try:
         backup.run_backup(retention=settings.backup_retention)
-        return RedirectResponse("/settings?msg=backup_ok#backups", status_code=303)
+        return RedirectResponse("/settings/backups?msg=backup_ok", status_code=303)
     except Exception as exc:
-        return RedirectResponse(f"/settings?msg=backup_error#backups", status_code=303)
+        return RedirectResponse(f"/settings/backups?msg=backup_error", status_code=303)
 
 
 @app.get("/settings/backups/{filename}/download")
@@ -1537,13 +1652,13 @@ def settings_backup_restore(
     require_admin(user)
 
     if confirm != "JA":
-        return RedirectResponse("/settings?msg=restore_not_confirmed#backups", status_code=303)
+        return RedirectResponse("/settings/backups?msg=restore_not_confirmed", status_code=303)
 
     try:
         backup.restore_backup(filename)
-        return RedirectResponse("/settings?msg=restore_ok#backups", status_code=303)
+        return RedirectResponse("/settings/backups?msg=restore_ok", status_code=303)
     except Exception:
-        return RedirectResponse("/settings?msg=restore_error#backups", status_code=303)
+        return RedirectResponse("/settings/backups?msg=restore_error", status_code=303)
 
 
 @app.post("/settings/backups/{filename}/delete")
@@ -1554,4 +1669,4 @@ def settings_backup_delete(filename: str, request: Request, db: Session = Depend
     require_admin(user)
 
     backup.delete_backup(filename)
-    return RedirectResponse("/settings?msg=backup_deleted#backups", status_code=303)
+    return RedirectResponse("/settings/backups?msg=backup_deleted", status_code=303)

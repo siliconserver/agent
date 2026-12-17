@@ -4,6 +4,49 @@
 <h1>Profil</h1>
 
 <section class="panel full-panel">
+  <h2>Profilbild</h2>
+  <div class="profile-avatar-row">
+    {% if user.avatar_version %}
+    <img class="profile-avatar" src="/avatar/{{ user.id }}?v={{ user.avatar_version }}" alt="Dein Profilbild">
+    {% else %}
+    <span class="profile-avatar nav-avatar-initial" aria-hidden="true">{{ display_name(user)[:1] | upper }}</span>
+    {% endif %}
+    <div>
+      <div class="profile-avatar-actions">
+        <form method="post" action="/profile/avatar" enctype="multipart/form-data" id="avatar-form">
+          <label class="btn" for="avatar-input" style="cursor:pointer;">{{ "Anderes Bild wählen" if user.avatar_version else "Bild hochladen" }}</label>
+          <input type="file" id="avatar-input" name="bild" accept="image/jpeg,image/png,image/gif,image/webp" hidden
+                 onchange="if (this.files.length) this.form.submit();">
+        </form>
+        {% if user.avatar_version %}
+        <form method="post" action="/profile/avatar/delete" onsubmit="return confirm('Profilbild entfernen?');">
+          <button type="submit" class="btn-secondary">Entfernen</button>
+        </form>
+        {% endif %}
+      </div>
+      <p class="muted small">JPG, PNG, GIF oder WebP. Das Bild wird quadratisch zugeschnitten und erscheint oben neben deinem Namen.</p>
+    </div>
+  </div>
+</section>
+
+<section class="panel full-panel">
+  <h2>Name und Benutzername</h2>
+  <form method="post" action="/profile/details" class="form-grid">
+    <label>Vorname<input type="text" name="vorname" value="{{ user.vorname or '' }}" maxlength="128" autocomplete="given-name"></label>
+    <label>Nachname<input type="text" name="nachname" value="{{ user.nachname or '' }}" maxlength="128" autocomplete="family-name"></label>
+    <label>Benutzername (für die Anmeldung)
+      <input type="text" name="username" value="{{ user.username }}" required minlength="3" maxlength="64" pattern="\S+" autocomplete="username"
+             title="3 bis 64 Zeichen, keine Leerzeichen">
+    </label>
+    <p class="muted full">Oben rechts steht dein Vorname, ohne Vorname der Benutzername. Nach einer Änderung des Benutzernamens meldest du dich künftig mit dem neuen an.
+      Du bist angemeldet als <strong>{{ ROLE_LABELS.get(user.role.value, user.role.value) }}</strong>.</p>
+    <div class="full actions">
+      <button type="submit" class="btn">Speichern</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel full-panel">
   <h2>Zwei-Faktor-Authentifizierung</h2>
   {% if user.totp_enabled %}
   <p><span class="badge" style="background:rgba(63,185,80,0.15); color:var(--good);">Aktiviert</span></p>

@@ -38,13 +38,13 @@
     {% endif %}
   </div>
   <div class="nav-user">
-    <div class="nav-dropdown">
-      <span>{{ user.username }} <span class="role-badge">{{ user.role.value }}</span></span>
-      <div class="nav-dropdown-menu">
-        <a href="/profile">Profil</a>
-      </div>
-    </div>
-    <a href="/logout" class="logout">Logout</a>
+    {# Klick auf den Namen öffnet direkt das Profil, die Rolle steht im Tooltip (Issue #13) #}
+    <a href="/profile" class="nav-user-name" title="Mein Profil · angemeldet als {{ user.username }} ({{ ROLE_LABELS.get(user.role.value, user.role.value) }})">
+      {%- if user.avatar_version %}<img class="nav-avatar" src="/avatar/{{ user.id }}?v={{ user.avatar_version }}" alt="" width="28" height="28">
+      {%- else %}<span class="nav-avatar nav-avatar-initial" aria-hidden="true">{{ display_name(user)[:1] | upper }}</span>{% endif -%}
+      <span class="nav-user-text">{{ display_name(user) }}</span>
+    </a>
+    <a href="/logout" class="logout" title="Abmelden" aria-label="Abmelden"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l-5-5 5-5M5 12h11"/></svg></a>
   </div>
 </nav>
 {% if user.role.value == "admin" %}{% set upd = update_status() %}{% if upd.update_available %}
@@ -74,7 +74,7 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// Dropdown-Menüs (+Neu, Profil) per Hover UND per Tap bedienbar machen –
+// Dropdown-Menüs (+Neu) per Hover UND per Tap bedienbar machen –
 // ohne Maus-Hover (Handy/Tablet) wäre z.B. das Profil-Menü sonst gar
 // nicht erreichbar, da sein Auslöser kein eigener Link ist.
 document.querySelectorAll(".nav-dropdown").forEach(function (dropdown) {

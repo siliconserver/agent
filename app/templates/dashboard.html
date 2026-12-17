@@ -30,7 +30,7 @@
 </div>
 {% endif %}
 {% if mail_abruf and mail_abruf.letzter.fehler and user.role.value == "admin" %}
-<div class="alert alert-error">E-Mail-Abruf: {{ mail_abruf.letzter.fehler }} <a href="/settings#mailabruf">Einstellungen</a></div>
+<div class="alert alert-error">E-Mail-Abruf: {{ mail_abruf.letzter.fehler }} <a href="/settings/mailabruf">Einstellungen</a></div>
 {% endif %}
 
 {% if todos_offen %}
